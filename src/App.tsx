@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 
 type TimerMode = 'focus' | 'shortBreak' | 'longBreak'
-type ThemeMode = 'light' | 'dark'
+type ThemeMode = 'light' | 'dark' | 'auto'
 
 const modeLabels: Record<TimerMode, string> = {
   focus: 'Deep Work',
@@ -19,9 +19,19 @@ const INITIAL_DURATIONS: Record<TimerMode, number> = {
 const LONG_BREAK_EVERY = 4
 const STORAGE_KEY = 'deepwork-timer-state-v1'
 
-const getDefaultTheme = (): ThemeMode => {
+const getSystemTheme = (): Exclude<ThemeMode, 'auto'> => {
   if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
     return 'dark'
+  }
+  return 'light'
+}
+
+const cycleThemePreference = (current: ThemeMode): ThemeMode => {
+  if (current === 'light') {
+    return 'dark'
+  }
+  if (current === 'dark') {
+    return 'auto'
   }
   return 'light'
 }
@@ -101,7 +111,8 @@ function App() {
   const [completedFocusSessions, setCompletedFocusSessions] = useState(0)
   const [targetTime, setTargetTime] = useState<number | null>(null)
   const [soundEnabled, setSoundEnabled] = useState(true)
-  const [theme, setTheme] = useState<ThemeMode>(getDefaultTheme)
+  const [theme, setTheme] = useState<ThemeMode>('auto')
+  const [systemTheme, setSystemTheme] = useState<Exclude<ThemeMode, 'auto'>>(getSystemTheme)
   const [hasHydrated, setHasHydrated] = useState(false)
   const [isSessionAdvancing, setIsSessionAdvancing] = useState(false)
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null)
@@ -127,7 +138,7 @@ function App() {
       setDurations(parsed.durations)
       setCompletedFocusSessions(parsed.completedFocusSessions ?? 0)
       setSoundEnabled(parsed.soundEnabled ?? true)
-      setTheme(parsed.theme ?? getDefaultTheme())
+      setTheme(parsed.theme ?? 'auto')
 
       if (parsed.isRunning && parsed.targetTime) {
         const remaining = Math.max(0, Math.ceil((parsed.targetTime - Date.now()) / 1000))
@@ -166,8 +177,21 @@ function App() {
   }, [mode, durations, timeLeft, completedFocusSessions, isRunning, targetTime, soundEnabled, theme, hasHydrated])
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
-  }, [theme])
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+    const updateSystemTheme = () => {
+      setSystemTheme(mediaQuery.matches ? 'dark' : 'light')
+    }
+
+    updateSystemTheme()
+    mediaQuery.addEventListener('change', updateSystemTheme)
+    return () => mediaQuery.removeEventListener('change', updateSystemTheme)
+  }, [])
+
+  const effectiveTheme = theme === 'auto' ? systemTheme : theme
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', effectiveTheme)
+  }, [effectiveTheme])
 
   useEffect(() => {
     if (!isRunning || targetTime === null) {
@@ -307,7 +331,7 @@ function App() {
       }
 
       if (event.key.toLowerCase() === 't') {
-        setTheme((current) => (current === 'light' ? 'dark' : 'light'))
+        setTheme((current) => cycleThemePreference(current))
       }
     }
 
@@ -412,14 +436,23 @@ function App() {
         </div>
 
         <div className="preferences">
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={theme === 'dark'}
-              onChange={(event) => setTheme(event.target.checked ? 'dark' : 'light')}
-            />
-            <span>Dark mode</span>
-          </label>
+          <div className="theme-group">
+            <span>Theme</span>
+            <div className="theme-options" role="radiogroup" aria-label="Theme mode">
+              {(['light', 'dark', 'auto'] as ThemeMode[]).map((themeMode) => (
+                <button
+                  key={themeMode}
+                  type="button"
+                  className={`theme-btn ${theme === themeMode ? 'active' : ''}`}
+                  onClick={() => setTheme(themeMode)}
+                >
+                  {themeMode === 'auto'
+                    ? `Auto (${systemTheme === 'dark' ? 'Dark' : 'Light'})`
+                    : themeMode[0].toUpperCase() + themeMode.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <label className="toggle">
             <input
@@ -453,7 +486,7 @@ function App() {
               <kbd>M</kbd> Toggle sound
             </li>
             <li>
-              <kbd>T</kbd> Toggle theme
+              <kbd>T</kbd> Cycle theme (Light / Dark / Auto)
             </li>
           </ul>
         </div>
