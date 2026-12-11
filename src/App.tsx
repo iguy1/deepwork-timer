@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
+import CompletionOverlay, { type CompletionInfo } from './CompletionOverlay'
+import { playCompletionSound, unlockAudio } from './sounds'
 
 type TimerMode = 'focus' | 'shortBreak' | 'longBreak'
 type ThemeMode = 'light' | 'dark' | 'auto'
@@ -71,36 +73,14 @@ const isEditableElement = (target: EventTarget | null) => {
   )
 }
 
-const playCompletionSound = (enabled: boolean) => {
-  if (!enabled) {
-    return
+const showCompletionNotification = (title: string, body: string) => {
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification(title, { body, icon: '/favicon.svg' })
+    }
+  } catch {
+    // Notifications are optional.
   }
-
-  const audioContext = new window.AudioContext()
-  const now = audioContext.currentTime
-  const notes = [660, 880, 1047]
-
-  notes.forEach((frequency, index) => {
-    const oscillator = audioContext.createOscillator()
-    const gain = audioContext.createGain()
-
-    oscillator.type = 'sine'
-    oscillator.frequency.value = frequency
-    gain.gain.value = 0.0001
-
-    oscillator.connect(gain)
-    gain.connect(audioContext.destination)
-
-    const startAt = now + index * 0.14
-    oscillator.start(startAt)
-    gain.gain.exponentialRampToValueAtTime(0.1, startAt + 0.015)
-    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.12)
-    oscillator.stop(startAt + 0.14)
-  })
-
-  window.setTimeout(() => {
-    void audioContext.close()
-  }, 650)
 }
 
 function App() {
@@ -117,6 +97,8 @@ function App() {
   const [isSessionAdvancing, setIsSessionAdvancing] = useState(false)
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null)
   const audioUnlockedRef = useRef(false)
+  const [completion, setCompletion] = useState<CompletionInfo | null>(null)
+  const [ringBurst, setRingBurst] = useState(false)
 
   const modeDurationSeconds = durations[mode] * 60
 
@@ -214,24 +196,26 @@ function App() {
     setIsSessionAdvancing(true)
     setIsRunning(false)
     setTargetTime(null)
-    playCompletionSound(soundEnabled)
+    playCompletionSound(soundEnabled, mode === 'focus' ? 'focus' : 'break')
 
+    let nextMode: TimerMode = 'focus'
     if (mode === 'focus') {
-      setCompletedFocusSessions((value) => {
-        const nextValue = value + 1
-        const nextMode: TimerMode =
-          nextValue % LONG_BREAK_EVERY === 0 ? 'longBreak' : 'shortBreak'
-        setMode(nextMode)
-        setTimeLeft(durations[nextMode] * 60)
-        return nextValue
-      })
-    } else {
-      setMode('focus')
-      setTimeLeft(durations.focus * 60)
+      const nextValue = completedFocusSessions + 1
+      nextMode = nextValue % LONG_BREAK_EVERY === 0 ? 'longBreak' : 'shortBreak'
+      setCompletedFocusSessions(nextValue)
     }
+    setMode(nextMode)
+    setTimeLeft(durations[nextMode] * 60)
+
+    const title = mode === 'focus' ? 'Session complete' : "Break's over"
+    const subline =
+      nextMode === 'focus' ? 'Time to focus' : `Take a ${durations[nextMode]} min break`
+    setCompletion({ title, subline, nextLabel: `Start ${modeLabels[nextMode]}` })
+    setRingBurst(true)
+    showCompletionNotification(title, subline)
 
     window.setTimeout(() => setIsSessionAdvancing(false), 0)
-  }, [timeLeft, mode, soundEnabled, durations, isSessionAdvancing])
+  }, [timeLeft, mode, soundEnabled, durations, isSessionAdvancing, completedFocusSessions])
 
   useEffect(() => {
     document.title = `${formatTime(timeLeft)} • ${modeLabels[mode]}`
@@ -282,16 +266,16 @@ function App() {
     }
 
     if (!audioUnlockedRef.current) {
-      const unlockContext = new window.AudioContext()
-      const source = unlockContext.createOscillator()
-      const gain = unlockContext.createGain()
-      gain.gain.value = 0.00001
-      source.connect(gain)
-      gain.connect(unlockContext.destination)
-      source.start()
-      source.stop(unlockContext.currentTime + 0.01)
-      void unlockContext.close()
+      unlockAudio()
       audioUnlockedRef.current = true
+    }
+
+    try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        void Notification.requestPermission().catch(() => undefined)
+      }
+    } catch {
+      // Notifications are optional.
     }
 
     const nextTarget = Date.now() + timeLeft * 1000
@@ -299,9 +283,18 @@ function App() {
     setIsRunning(true)
   }, [isRunning, timeLeft])
 
+  const handleDismissCompletion = useCallback(() => setCompletion(null), [])
+
+  const handleStartNext = useCallback(() => {
+    setCompletion(null)
+    handleToggleTimer()
+  }, [handleToggleTimer])
+
+  const isOverlayOpen = completion !== null
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableElement(event.target)) {
+      if (isOverlayOpen || isEditableElement(event.target)) {
         return
       }
 
@@ -337,7 +330,7 @@ function App() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleToggleTimer, handleReset, handleSelectMode])
+  }, [handleToggleTimer, handleReset, handleSelectMode, isOverlayOpen])
 
   useEffect(() => {
     const onBeforeInstallPrompt = (event: Event) => {
@@ -388,7 +381,14 @@ function App() {
           ))}
         </div>
 
-        <div className="timer-ring" style={{ ['--progress' as string]: `${progress}%` }}>
+        <div
+          className={`timer-ring ${ringBurst ? 'completed' : ''}`}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) {
+              setRingBurst(false)
+            }
+          }}
+          style={{ ['--progress' as string]: `${progress}%` }}>
           <div className="timer-content">
             <p className="timer-mode">{modeLabels[mode]}</p>
             <p className="timer-time">{formatTime(timeLeft)}</p>
@@ -491,6 +491,13 @@ function App() {
           </ul>
         </div>
       </section>
+      {completion && (
+        <CompletionOverlay
+          info={completion}
+          onStartNext={handleStartNext}
+          onDismiss={handleDismissCompletion}
+        />
+      )}
     </main>
   )
 }

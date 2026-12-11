@@ -285,3 +285,101 @@ kbd {
     margin: 1rem auto 1.3rem;
   }
 }
+
+/* Completion celebration */
+.completion-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  backdrop-filter: blur(6px);
+  animation: overlay-fade 0.3s ease-out both;
+}
+
+.confetti-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.completion-card {
+  position: relative;
+  width: min(100%, 420px);
+  padding: 2rem 1.5rem;
+  text-align: center;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 24px;
+  box-shadow: var(--shadow), 0 0 0 6px color-mix(in srgb, var(--accent) 14%, transparent);
+  animation: card-pop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.completion-title {
+  margin: 0;
+  font-size: clamp(1.8rem, 7vw, 2.6rem);
+}
+
+.completion-subline {
+  margin: 0.5rem 0 1.5rem;
+  color: var(--text-muted);
+}
+
+.completion-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.timer-ring.completed {
+  position: relative;
+  animation: ring-pulse 1.2s ease-out 1;
+}
+
+.timer-ring.completed::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid var(--accent);
+  pointer-events: none;
+  animation: ring-burst 1.2s ease-out 1 forwards;
+}
+
+@keyframes overlay-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes card-pop {
+  0% { opacity: 0; transform: scale(0.6) translateY(20px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes ring-pulse {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent); }
+  30% { transform: scale(1.04); box-shadow: 0 0 40px 8px color-mix(in srgb, var(--accent) 45%, transparent); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+
+@keyframes ring-burst {
+  0% { opacity: 0.8; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.35); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .completion-card {
+    animation: overlay-fade 0.3s ease-out both;
+  }
+
+  .timer-ring.completed,
+  .timer-ring.completed::after {
+    animation: none;
+  }
+}
